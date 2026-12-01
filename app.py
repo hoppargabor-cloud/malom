@@ -1,4 +1,3 @@
-
 import streamlit as st
 import sqlite3
 import pandas as pd
@@ -11,18 +10,23 @@ st.set_page_config(
     layout="wide"
 )
 
-# Nyomtatáskor csak a bizonylat rész maradjon fókuszban, a menüsáv rejtve legyen
+# Nyomtatáskor a bizonylat vagy a címke tiszta nyomtatása
 st.html("""
 <style>
 @media print {
-    [data-testid="stSidebar"], header, footer, .stButton, .stSelectbox, .stDateInput, .stNumberInput, .stTextInput {
+    [data-testid="stSidebar"], header, footer, .stButton, .stSelectbox, .stDateInput, .stNumberInput, .stTextInput, .stExpander {
         display: none !important;
     }
-    .bizonyitvany-lap {
+    body.print-cimke-mode .bizonyitvany-blokk {
+        display: none !important;
+    }
+    body.print-biz-mode .cimke-blokk {
+        display: none !important;
+    }
+    .bizonyitvany-blokk, .cimke-blokk {
         border: 2px solid #000000 !important;
         background-color: #ffffff !important;
         color: #000000 !important;
-        box-shadow: none !important;
         page-break-inside: avoid;
     }
 }
@@ -30,7 +34,7 @@ st.html("""
 """)
 
 TERMEKEK_LISTA = [
-    "BL-55 Rétesliszt",
+    "Bff-55 Rétesliszt",
     "BL-80 Kenyérliszt",
     "Graham liszt",
     "Asztali dara",
@@ -41,6 +45,16 @@ TERMEKEK_LISTA = [
     "KRBL220",
     "Manitoba pizzaliszt",
     "Integrale teljeskiőrlésű liszt"
+]
+
+SUTOIPARI_ERTEKCSOPORTOK = [
+    "A1",
+    "A2",
+    "B1",
+    "B2",
+    "C1",
+    "C2",
+    "Prémium / Kiváló"
 ]
 
 
@@ -86,12 +100,15 @@ def megjelenit_minosegi_bizonyitvany(
     w_ertek,
     minosites,
     indoklas,
-    feltoltott_logo=None
+    sutoipari="",
+    feltoltott_logo=None,
+    key_prefix="biz"
 ):
     """Mindig látható, logós és nyomtatható Minőségi Bizonyítvány."""
     st.markdown("### 📄 Minőségi Bizonyítvány")
 
     with st.container(border=True):
+        st.html('<div class="bizonyitvany-blokk"></div>')
         if feltoltott_logo is not None:
             _, logo_col, _ = st.columns([2, 1, 2])
             with logo_col:
@@ -113,9 +130,11 @@ def megjelenit_minosegi_bizonyitvany(
         a2.write(f"**Minta / Partner:** {minta}")
         a3.write(f"**Tétel / LOT:** {lot}")
 
-        d1, d2 = st.columns(2)
+        d1, d2, d3 = st.columns(3)
         d1.write(f"**Vizsgálat dátuma:** {vizsgalat_datum}")
         d2.write(f"**Kiállítva:** {datetime.now().strftime('%Y-%m-%d %H:%M')}")
+        if sutoipari:
+            d3.write(f"**Sütőipari értékcsoport:** {sutoipari}")
 
         biz_df = pd.DataFrame([
             {"Vizsgált paraméter": "Nedvesség", "Mért érték": f"{nedv:.2f} %", "Elvárás": "max. 15,0 %"},
@@ -127,6 +146,7 @@ def megjelenit_minosegi_bizonyitvany(
         st.table(biz_df)
 
         st.markdown(f"**Minősítés:** **{minosites}** — {indoklas}")
+        st.markdown("**Magyar Szabvány szerint vizsgálva!**")
         st.markdown(
             "<p style='text-align:right; margin-top:24px;'>"
             "_____________________________<br>Laboratórium / Minőségellenőr"
@@ -134,7 +154,10 @@ def megjelenit_minosegi_bizonyitvany(
             unsafe_allow_html=True
         )
 
-    st.caption("Nyomtatáshoz vagy PDF mentéshez nyomd meg a **Ctrl + P** billentyűkombinációt.")
+        if st.button("🖨️ Bizonyítvány nyomtatása", key=f"print_biz_{key_prefix}"):
+            st.html("<script>window.print();</script>")
+
+    st.caption("Nyomtatáshoz vagy PDF mentéshez kattints a fenti gombra vagy nyomd meg a **Ctrl + P** billentyűkombinációt.")
 
 
 def init_db():
@@ -400,7 +423,7 @@ elif modul == "Labor & Minőségi Bizonyítvány":
             l_lot = st.text_input("Tétel / LOT", value="")
         with f_col3:
             l_kiszereles = st.text_input("Kiszerelés", value="25 kg")
-            l_sutoipari = st.text_input("Sütőipari / Minőségi besorolás", value="Prémium / Kiváló")
+            l_sutoipari = st.selectbox("Sütőipari értékcsoport", SUTOIPARI_ERTEKCSOPORTOK, index=0)
 
         st.markdown("**Laborminősítés paraméterei (Nedvesség, Sikér, Fehérje, Zeleny index, W érték):**")
         c1, c2, c3 = st.columns(3)
@@ -457,9 +480,11 @@ elif modul == "Labor & Minőségi Bizonyítvány":
         m_datum = sor.get("datum") or "-"
         m_minta = sor.get("mintakod") or "-"
         m_lot = sor.get("lot") or "-"
+        m_sutoipari = sor.get("sutoipari") or "A1"
     else:
         m_termek = st.selectbox("Termék:", TERMEKEK_LISTA, key="minosites_ures_termek")
         m_datum = str(st.date_input("Vizsgálat dátuma:", value=datetime.today(), key="minosites_ures_datum"))
+        m_sutoipari = st.selectbox("Sütőipari értékcsoport:", SUTOIPARI_ERTEKCSOPORTOK, key="minosites_ures_sutoipari")
         m_nedv, m_siker, m_feherje, m_zeleny, m_w = 14.0, 28.5, 12.2, 45.0, 220.0
         m_minta = "MINTA-01"
         m_lot = "-"
@@ -473,7 +498,10 @@ elif modul == "Labor & Minőségi Bizonyítvány":
     k4.metric("Zeleny index", f"{m_zeleny:.1f} ml")
     k5.metric("W érték", f"{m_w:.0f}")
 
-    st.info(f"**Laborminősítés:** {minosites_eredmeny} — {minosites_indoklas}")
+    st.info(
+        f"**Minősítés:** {minosites_eredmeny} — {minosites_indoklas} "
+        f"| **Magyar Szabvány szerint vizsgálva!**"
+    )
 
     megjelenit_minosegi_bizonyitvany(
         "MINŐSÉGI BIZONYÍTVÁNY",
@@ -488,7 +516,9 @@ elif modul == "Labor & Minőségi Bizonyítvány":
         m_w,
         minosites_eredmeny,
         minosites_indoklas,
-        feltoltott_logo=feltoltott_logo
+        sutoipari=m_sutoipari,
+        feltoltott_logo=feltoltott_logo,
+        key_prefix="labor_main"
     )
 
     st.markdown("---")
@@ -499,14 +529,18 @@ elif modul == "Labor & Minőségi Bizonyítvány":
         cimke_minta = st.text_input("Minta / Sarzs / Siló azonosító", value=str(m_minta))
     with c_col2:
         cimke_datum = st.text_input("Dátum", value=str(m_datum))
-        cimke_megj = st.text_input("Megjegyzés", value=minosites_eredmeny)
+        cimke_megj = st.text_input("Megjegyzés", value=f"{minosites_eredmeny} | Magyar Szabvány szerint vizsgálva!")
 
     with st.container(border=True):
-        st.markdown(f"**TÁPIÓGYÖRGYE KIRÁLY MALOM - LABOR**")
+        st.html('<div class="cimke-blokk"></div>')
+        st.markdown("**TÁPIÓGYÖRGYE KIRÁLY MALOM - LABOR**")
         st.write(f"Minta: **{cimke_minta}** | Dátum: **{cimke_datum}**")
-        st.write(f"Termék: **{cimke_termek}**")
+        st.write(f"Termék: **{cimke_termek}** | Értékcsoport: **{m_sutoipari}**")
         st.write(f"Nedv: {m_nedv:.1f}% | Sikér: {m_siker:.1f}% | Feh: {m_feherje:.1f}% | Zeleny: {m_zeleny:.0f} ml | W: {m_w:.0f}")
         st.caption(cimke_megj)
+
+        if st.button("🖨️ Címke nyomtatása", key="print_cimke_btn"):
+            st.html("<script>window.print();</script>")
 
 elif modul == "Beszállítási Napló":
     st.title("🚛 Beszállítási Napló & Nyersanyagkövetés")
@@ -597,7 +631,7 @@ elif modul == "Beszállítási Napló":
     st.markdown("---")
     st.subheader("🏅 Laboratóriumi Minősítés & Nyomtatható Bizonyítvány")
 
-    bn_d1, bn_d2, bn_d3 = st.columns(3)
+    bn_d1, bn_d2, bn_d3, bn_d4 = st.columns(4)
     with bn_d1:
         bn_vizsgalat_datum = st.date_input("Vizsgálat dátuma", value=datetime.today(), key="bn_vizsg_datum")
     with bn_d2:
@@ -608,6 +642,8 @@ elif modul == "Beszállítási Napló":
         )
     with bn_d3:
         bn_minta = st.text_input("Minta / Partner azonosító", value="BESZÁLLÍTÁS-MINTA", key="bn_minta")
+    with bn_d4:
+        bn_sutoipari = st.selectbox("Sütőipari értékcsoport", SUTOIPARI_ERTEKCSOPORTOK, key="bn_sutoipari")
 
     bn_c1, bn_c2, bn_c3, bn_c4, bn_c5 = st.columns(5)
     with bn_c1:
@@ -622,7 +658,10 @@ elif modul == "Beszállítási Napló":
         bn_w = st.number_input("W érték", value=220.0, step=5.0, key="bn_w")
 
     bn_minosites, bn_indoklas = ertekeld_minoseget(bn_nedv, bn_siker, bn_feherje, bn_zeleny, bn_w)
-    st.info(f"**Minősítés:** {bn_minosites} — {bn_indoklas}")
+    st.info(
+        f"**Minősítés:** {bn_minosites} — {bn_indoklas} "
+        f"| **Magyar Szabvány szerint vizsgálva!**"
+    )
 
     megjelenit_minosegi_bizonyitvany(
         "BESZÁLLÍTÁSI MINŐSÉGI BIZONYÍTVÁNY",
@@ -637,7 +676,9 @@ elif modul == "Beszállítási Napló":
         bn_w,
         bn_minosites,
         bn_indoklas,
-        feltoltott_logo=feltoltott_logo
+        sutoipari=bn_sutoipari,
+        feltoltott_logo=feltoltott_logo,
+        key_prefix="beszallitas_main"
     )
 
 elif modul == "HACCP & Munkamenet":
