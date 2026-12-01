@@ -1,16 +1,33 @@
+
 import streamlit as st
 import sqlite3
 import pandas as pd
-import base64
 import os
 from datetime import datetime
 
-# Oldal konfiguráció
 st.set_page_config(
     page_title="Tápiógyörgye Király Malom Master PRO",
     page_icon="🌾",
     layout="wide"
 )
+
+# Nyomtatáskor csak a bizonylat rész maradjon fókuszban, a menüsáv rejtve legyen
+st.html("""
+<style>
+@media print {
+    [data-testid="stSidebar"], header, footer, .stButton, .stSelectbox, .stDateInput, .stNumberInput, .stTextInput {
+        display: none !important;
+    }
+    .bizonyitvany-lap {
+        border: 2px solid #000000 !important;
+        background-color: #ffffff !important;
+        color: #000000 !important;
+        box-shadow: none !important;
+        page-break-inside: avoid;
+    }
+}
+</style>
+""")
 
 TERMEKEK_LISTA = [
     "BL-55 Rétesliszt",
@@ -25,31 +42,6 @@ TERMEKEK_LISTA = [
     "Manitoba pizzaliszt",
     "Integrale teljeskiőrlésű liszt"
 ]
-
-# Ha a repó gyökerében van 'logo.png', automatikusan beolvassa;
-# vagy ide illeszthető base64 string (adat:image/png;base64,... nélkül, csak a nyers base64):
-LOGO_BASE64 = ""
-
-
-def get_logo_html():
-    """Visszaadja a logó HTML <img> tagjét, ha elérhető."""
-    if os.path.exists("logo.png"):
-        with open("logo.png", "rb") as f:
-            encoded = base64.b64encode(f.read()).decode("utf-8")
-        return (
-            f'<div style="text-align:center; margin-bottom:8px;">'
-            f'<img src="data:image/png;base64,{encoded}" alt="Cég logó" '
-            f'style="max-height:95px; width:auto; object-fit:contain;" />'
-            f'</div>'
-        )
-    if LOGO_BASE64.strip():
-        return (
-            f'<div style="text-align:center; margin-bottom:8px;">'
-            f'<img src="data:image/png;base64,{LOGO_BASE64.strip()}" alt="Cég logó" '
-            f'style="max-height:95px; width:auto; object-fit:contain;" />'
-            f'</div>'
-        )
-    return ""
 
 
 def ertekeld_minoseget(nedv, siker, feherje, zeleny, w_ertek):
@@ -81,8 +73,8 @@ def ertekeld_minoseget(nedv, siker, feherje, zeleny, w_ertek):
         return "NEM MEGFELELŐ", "; ".join(megjegyzesek)
 
 
-def render_nyomtatasi_kep(
-    cim_alcim,
+def megjelenit_minosegi_bizonyitvany(
+    cim,
     termek,
     minta,
     lot,
@@ -94,57 +86,57 @@ def render_nyomtatasi_kep(
     w_ertek,
     minosites,
     indoklas,
-    key_prefix
+    feltoltott_logo=None
 ):
- def render_nyomtatasi_kep(
-    cim_alcim,
-    termek,
-    minta,
-    lot,
-    vizsgalat_datum,
-    nedv,
-    siker,
-    feherje,
-    zeleny,
-    w_ertek,
-    minosites,
-    indoklas,
-    key_prefix
-):
-    """Nyomtatható minősítési jegyzőkönyv / nyomtatási kép."""
-    if st.button("🖨️ Nyomtatási kép megjelenítése", key=f"print_btn_{key_prefix}"):
-        logo_html = get_logo_html().strip()
-        most_ido = datetime.now().strftime("%Y-%m-%d %H:%M")
+    """Mindig látható, logós és nyomtatható Minőségi Bizonyítvány."""
+    st.markdown("### 📄 Minőségi Bizonyítvány")
 
-        fejlec_html = (
-            '<div style="border:2px solid #222; padding:20px; background:#ffffff; color:#000000; border-radius:8px; max-width:780px; margin:10px 0;">'
-            f'{logo_html}'
-            '<h2 style="text-align:center; margin:0 0 4px 0; color:#000000;">TÁPIÓGYÖRGYE KIRÁLY MALOM</h2>'
-            f'<h4 style="text-align:center; margin:0 0 12px 0; color:#000000;">{cim_alcim}</h4>'
-            '<hr style="border:1px solid #222;">'
-            f'<p style="margin:4px 0; color:#000000;"><b>Termék / Gabona:</b> {termek} &nbsp;|&nbsp; <b>Minta / Partner:</b> {minta} &nbsp;|&nbsp; <b>Tétel/LOT:</b> {lot}</p>'
-            f'<p style="margin:4px 0 8px 0; color:#000000;"><b>Vizsgálat dátuma:</b> {vizsgalat_datum} &nbsp;|&nbsp; <b>Nyomtatva:</b> {most_ido}</p>'
-            '</div>'
+    with st.container(border=True):
+        if feltoltott_logo is not None:
+            _, logo_col, _ = st.columns([2, 1, 2])
+            with logo_col:
+                st.image(feltoltott_logo, width=130)
+        elif os.path.exists("logo.png"):
+            _, logo_col, _ = st.columns([2, 1, 2])
+            with logo_col:
+                st.image("logo.png", width=130)
+
+        st.markdown(
+            f"<h3 style='text-align:center; margin-bottom:2px;'>TÁPIÓGYÖRGYE KIRÁLY MALOM</h3>"
+            f"<p style='text-align:center; font-weight:600; margin-top:0;'>{cim}</p>",
+            unsafe_allow_html=True
         )
-        st.html(fejlec_html)
+        st.divider()
 
-        eredmeny_df = pd.DataFrame([
-            {"Vizsgált paraméter": "Nedvesség", "Mért érték": f"{nedv:.2f} %", "Tájékoztató elvárás": "max. 15,0 %"},
-            {"Vizsgált paraméter": "Sikér", "Mért érték": f"{siker:.1f} %", "Tájékoztató elvárás": "min. 26,0–27,0 %"},
-            {"Vizsgált paraméter": "Fehérje", "Mért érték": f"{feherje:.2f} %", "Tájékoztató elvárás": "min. 10,5–12,0 %"},
-            {"Vizsgált paraméter": "Zeleny index", "Mért érték": f"{zeleny:.1f} ml", "Tájékoztató elvárás": "min. 25,0–30,0 ml"},
-            {"Vizsgált paraméter": "W érték", "Mért érték": f"{w_ertek:.0f}", "Tájékoztató elvárás": "min. 160–220"},
+        a1, a2, a3 = st.columns(3)
+        a1.write(f"**Termék / Gabona:** {termek}")
+        a2.write(f"**Minta / Partner:** {minta}")
+        a3.write(f"**Tétel / LOT:** {lot}")
+
+        d1, d2 = st.columns(2)
+        d1.write(f"**Vizsgálat dátuma:** {vizsgalat_datum}")
+        d2.write(f"**Kiállítva:** {datetime.now().strftime('%Y-%m-%d %H:%M')}")
+
+        biz_df = pd.DataFrame([
+            {"Vizsgált paraméter": "Nedvesség", "Mért érték": f"{nedv:.2f} %", "Elvárás": "max. 15,0 %"},
+            {"Vizsgált paraméter": "Sikér", "Mért érték": f"{siker:.1f} %", "Elvárás": "min. 26,0–27,0 %"},
+            {"Vizsgált paraméter": "Fehérje", "Mért érték": f"{feherje:.2f} %", "Elvárás": "min. 10,5–12,0 %"},
+            {"Vizsgált paraméter": "Zeleny index", "Mért érték": f"{zeleny:.1f} ml", "Elvárás": "min. 25,0–30,0 ml"},
+            {"Vizsgált paraméter": "W érték", "Mért érték": f"{w_ertek:.0f}", "Elvárás": "min. 160–220"},
         ])
-        st.table(eredmeny_df)
+        st.table(biz_df)
 
-        lablec_html = (
-            '<div style="border:1px solid #444; padding:16px; background:#ffffff; color:#000000; border-radius:6px; max-width:780px; margin:8px 0 16px 0;">'
-            f'<p style="margin:0 0 10px 0; color:#000000;"><b>Laborminősítés:</b> <u>{minosites}</u> — {indoklas}</p>'
-            '<p style="text-align:right; margin:24px 0 0 0; color:#000000;">______________________________<br>Laboratórium / Minőségellenőr</p>'
-            '</div>'
+        st.markdown(f"**Minősítés:** **{minosites}** — {indoklas}")
+        st.markdown(
+            "<p style='text-align:right; margin-top:24px;'>"
+            "_____________________________<br>Laboratórium / Minőségellenőr"
+            "</p>",
+            unsafe_allow_html=True
         )
-        st.html(lablec_html) 
-# Adatbázis kapcsolat létrehozása / ellenőrzése és migráció
+
+    st.caption("Nyomtatáshoz vagy PDF mentéshez nyomd meg a **Ctrl + P** billentyűkombinációt.")
+
+
 def init_db():
     conn = sqlite3.connect('malom_data.db', check_same_thread=False)
     cursor = conn.cursor()
@@ -226,8 +218,11 @@ def init_db():
 
 conn = init_db()
 
-# Oldalsáv navigáció (Modul választó)
 st.sidebar.title("🌾 Tápiógyörgye Király Malom")
+feltoltott_logo = st.sidebar.file_uploader(
+    "Cég logó (ha nincs logo.png a repóban)",
+    type=["png", "jpg", "jpeg"]
+)
 st.sidebar.markdown("### Modul kiválasztása")
 modul = st.sidebar.selectbox(
     "Válassz modult:",
@@ -240,7 +235,6 @@ modul = st.sidebar.selectbox(
     ]
 )
 
-# --- 1. FOLYAMATÁBRA & KOPTATÁSI VEZÉRLÉS ---
 if modul == "Folyamatábra (SCADA)":
     st.title("🖥️ Malmi Folyamatábra & Üzemi Vezérlés")
 
@@ -278,7 +272,6 @@ if modul == "Folyamatábra (SCADA)":
         else:
             st.warning("A cél nedvességnek magasabbnak kell lennie az alapnedvességnél.")
 
-# --- 2. KÉSZLETKEZELÉS & SILÓK ---
 elif modul == "Készletkezelés & Silók":
     st.title("📦 Készletkezelés és Silóállapotok")
 
@@ -289,7 +282,7 @@ elif modul == "Készletkezelés & Silók":
         alap_termekek = [
             ("Graham liszt", 1250.0, "Prémium", most_str),
             ("Asztali dara", 840.0, "Standard", most_str),
-            ("Rétesliszt (BL55)", 3100.0, "I. Osztály", most_str),
+            ("Rétesliszt (Bff55)", 3100.0, "I. Osztály", most_str),
             ("Étkezési korpa", 950.0, "Takarmány/Élelmi", most_str),
             ("BL-80 kenyérliszt", 5400.0, "I. Osztály", most_str),
             ("Salvatore reale", 0.0, "Különleges", most_str),
@@ -325,7 +318,7 @@ elif modul == "Készletkezelés & Silók":
             TERMEKEK_LISTA + [
                 "Graham liszt",
                 "Asztali dara",
-                "Rétesliszt (BL55)",
+                "Rétesliszt (Bff55)",
                 "Étkezési korpa",
                 "BL-80 kenyérliszt",
                 "Egyedi..."
@@ -354,7 +347,6 @@ elif modul == "Készletkezelés & Silók":
             st.success("Sikeresen rögzítve / frissítve!")
             st.rerun()
 
-# --- 3. LABOR & MINŐSÉGI BIZONYÍTVÁNY ---
 elif modul == "Labor & Minőségi Bizonyítvány":
     st.title("🧪 Laboratóriumi Eredmények & Minőségi Bizonyítvány")
 
@@ -401,7 +393,7 @@ elif modul == "Labor & Minőségi Bizonyítvány":
     with st.form("labor_form"):
         f_col1, f_col2, f_col3 = st.columns(3)
         with f_col1:
-            l_datum = st.date_input("Vizsgálat dátuma (visszamenőleg is állítható)", value=datetime.today())
+            l_datum = st.date_input("Vizsgálat dátuma", value=datetime.today())
             l_mintakod = st.text_input("Mintakód", value=f"M-{datetime.now().strftime('%Y%m%d-%H%M')}")
         with f_col2:
             l_termek = st.selectbox("Termék", TERMEKEK_LISTA)
@@ -452,7 +444,7 @@ elif modul == "Labor & Minőségi Bizonyítvány":
             f"#{row['id']} | {row['datum']} | {row['termek']} | Minta: {row.get('mintakod') or '-'}"
             for _, row in df_osszes_labor.iterrows()
         ]
-        kivalasztott_cimke = st.selectbox("Válassz laborvizsgálatot a minősítéshez és nyomtatáshoz:", valaszthato_sorok)
+        kivalasztott_cimke = st.selectbox("Válassz laborvizsgálatot:", valaszthato_sorok)
         kivalasztott_index = valaszthato_sorok.index(kivalasztott_cimke)
         sor = df_osszes_labor.iloc[kivalasztott_index]
 
@@ -466,9 +458,9 @@ elif modul == "Labor & Minőségi Bizonyítvány":
         m_minta = sor.get("mintakod") or "-"
         m_lot = sor.get("lot") or "-"
     else:
-        m_nedv, m_siker, m_feherje, m_zeleny, m_w = 14.0, 28.5, 12.2, 45.0, 220.0
         m_termek = st.selectbox("Termék:", TERMEKEK_LISTA, key="minosites_ures_termek")
         m_datum = str(st.date_input("Vizsgálat dátuma:", value=datetime.today(), key="minosites_ures_datum"))
+        m_nedv, m_siker, m_feherje, m_zeleny, m_w = 14.0, 28.5, 12.2, 45.0, 220.0
         m_minta = "MINTA-01"
         m_lot = "-"
 
@@ -483,12 +475,20 @@ elif modul == "Labor & Minőségi Bizonyítvány":
 
     st.info(f"**Laborminősítés:** {minosites_eredmeny} — {minosites_indoklas}")
 
-    render_nyomtatasi_kep(
-        "LABORMİNŐSÍTÉSI JEGYZŐKÖNYV / NYOMTATÁSI KÉP",
-        m_termek, m_minta, m_lot, m_datum,
-        m_nedv, m_siker, m_feherje, m_zeleny, m_w,
-        minosites_eredmeny, minosites_indoklas,
-        key_prefix="labor_oldal"
+    megjelenit_minosegi_bizonyitvany(
+        "MINŐSÉGI BIZONYÍTVÁNY",
+        m_termek,
+        m_minta,
+        m_lot,
+        m_datum,
+        m_nedv,
+        m_siker,
+        m_feherje,
+        m_zeleny,
+        m_w,
+        minosites_eredmeny,
+        minosites_indoklas,
+        feltoltott_logo=feltoltott_logo
     )
 
     st.markdown("---")
@@ -501,21 +501,13 @@ elif modul == "Labor & Minőségi Bizonyítvány":
         cimke_datum = st.text_input("Dátum", value=str(m_datum))
         cimke_megj = st.text_input("Megjegyzés", value=minosites_eredmeny)
 
-    if st.button("Laborzacskó címke előnézet"):
-        st.markdown(f"""
-        <div style="width: 350px; border: 2px dashed #222; padding: 12px; background-color: #fffef5; color: #000; border-radius: 6px; font-family: monospace;">
-            <div style="font-weight: bold; font-size: 13px; border-bottom: 1px solid #222; padding-bottom: 4px; margin-bottom: 6px;">
-                TÁPIÓGYÖRGYE KIRÁLY MALOM - LABOR
-            </div>
-            <div><b>Minta:</b> {cimke_minta} | <b>Dátum:</b> {cimke_datum}</div>
-            <div><b>Termék:</b> {cimke_termek}</div>
-            <div><b>Nedv:</b> {m_nedv:.1f}% | <b>Sikér:</b> {m_siker:.1f}% | <b>Feh:</b> {m_feherje:.1f}%</div>
-            <div><b>Zeleny:</b> {m_zeleny:.0f} ml | <b>W:</b> {m_w:.0f}</div>
-            <div style="margin-top: 4px; font-size: 12px;"><i>{cimke_megj}</i></div>
-        </div>
-        """, unsafe_allow_html=True)
+    with st.container(border=True):
+        st.markdown(f"**TÁPIÓGYÖRGYE KIRÁLY MALOM - LABOR**")
+        st.write(f"Minta: **{cimke_minta}** | Dátum: **{cimke_datum}**")
+        st.write(f"Termék: **{cimke_termek}**")
+        st.write(f"Nedv: {m_nedv:.1f}% | Sikér: {m_siker:.1f}% | Feh: {m_feherje:.1f}% | Zeleny: {m_zeleny:.0f} ml | W: {m_w:.0f}")
+        st.caption(cimke_megj)
 
-# --- 4. BESZÁLLÍTÁSI NAPLÓ ---
 elif modul == "Beszállítási Napló":
     st.title("🚛 Beszállítási Napló & Nyersanyagkövetés")
 
@@ -602,15 +594,18 @@ elif modul == "Beszállítási Napló":
             st.success("Beszállítás sikeresen rögzítve az adatbázisba!")
             st.rerun()
 
-    # --- KÖZVETLEN LABORATÓRIUMI MINŐSÍTÉS A BESZÁLLÍTÁSI NAPLÓ OLDALON ---
     st.markdown("---")
-    st.subheader("🏅 Laboratóriumi Minősítés & Nyomtatható Kép (Visszamenőleg is)")
+    st.subheader("🏅 Laboratóriumi Minősítés & Nyomtatható Bizonyítvány")
 
     bn_d1, bn_d2, bn_d3 = st.columns(3)
     with bn_d1:
         bn_vizsgalat_datum = st.date_input("Vizsgálat dátuma", value=datetime.today(), key="bn_vizsg_datum")
     with bn_d2:
-        bn_gabona = st.selectbox("Gabona / Termék", ["Búza (Étkezési)", "Takarmánybúza", "Tönkölybúza", "Rozs"] + TERMEKEK_LISTA, key="bn_gabona")
+        bn_gabona = st.selectbox(
+            "Gabona / Termék",
+            ["Búza (Étkezési)", "Takarmánybúza", "Tönkölybúza", "Rozs"] + TERMEKEK_LISTA,
+            key="bn_gabona"
+        )
     with bn_d3:
         bn_minta = st.text_input("Minta / Partner azonosító", value="BESZÁLLÍTÁS-MINTA", key="bn_minta")
 
@@ -629,18 +624,22 @@ elif modul == "Beszállítási Napló":
     bn_minosites, bn_indoklas = ertekeld_minoseget(bn_nedv, bn_siker, bn_feherje, bn_zeleny, bn_w)
     st.info(f"**Minősítés:** {bn_minosites} — {bn_indoklas}")
 
-    render_nyomtatasi_kep(
-        "BESZÁLLÍTÁSI LABORMİNŐSÍTÉS / NYOMTATÁSI KÉP",
+    megjelenit_minosegi_bizonyitvany(
+        "BESZÁLLÍTÁSI MINŐSÉGI BIZONYÍTVÁNY",
         bn_gabona,
         bn_minta,
         "-",
         str(bn_vizsgalat_datum),
-        bn_nedv, bn_siker, bn_feherje, bn_zeleny, bn_w,
-        bn_minosites, bn_indoklas,
-        key_prefix="beszallitas_oldal"
+        bn_nedv,
+        bn_siker,
+        bn_feherje,
+        bn_zeleny,
+        bn_w,
+        bn_minosites,
+        bn_indoklas,
+        feltoltott_logo=feltoltott_logo
     )
 
-# --- 5. HACCP & MUNKAMENET ---
 elif modul == "HACCP & Munkamenet":
     st.title("📋 HACCP Ellenőrző Lista & Műszaki Napló")
     st.write("Napi higiéniai, kártevőirtási és fémdetektor ellenőrzési jegyzőkönyv.")
