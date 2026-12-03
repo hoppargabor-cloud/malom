@@ -40,7 +40,7 @@ st.html("""
 """)
 
 TERMEKEK_LISTA = [
-    "BL-55 Rétesliszt",
+    "Bff-55 Rétesliszt",
     "BL-80 Kenyérliszt",
     "Graham liszt",
     "Asztali dara",
@@ -463,7 +463,7 @@ elif modul == "Készletkezelés & Silók":
             TERMEKEK_LISTA + [
                 "Graham liszt",
                 "Asztali dara",
-                "Rétesliszt (BL55)",
+                "Rétesliszt (Bff55)",
                 "Étkezési korpa",
                 "BL-80 kenyérliszt",
                 "Egyedi..."
