@@ -11,6 +11,11 @@ st.set_page_config(
     layout="wide"
 )
 
+DATA_DIR = "data"
+LABOR_SEED_CSV = os.path.join(DATA_DIR, "labor_mentes.csv")
+KESZLET_SEED_CSV = os.path.join(DATA_DIR, "keszlet_mentes.csv")
+BESZ_SEED_CSV = os.path.join(DATA_DIR, "beszallitas_mentes.csv")
+
 # Nyomtatáskor a bizonylat vagy a címke tiszta nyomtatása
 st.html("""
 <style>
@@ -163,6 +168,50 @@ def megjelenit_minosegi_bizonyitvany(
     st.caption("Nyomtatáshoz vagy PDF mentéshez kattints a fenti gombra vagy nyomd meg a **Ctrl + P** billentyűkombinációt.")
 
 
+def df_to_tabla(conn, df_in, tabla_nev):
+    if df_in is None or df_in.empty:
+        return 0
+    df_up = df_in.copy()
+    if "id" in df_up.columns:
+        df_up = df_up.drop(columns=["id"])
+    cursor = conn.cursor()
+    cursor.execute(f"PRAGMA table_info({tabla_nev})")
+    ervenyes_oszlopok = [row[1] for row in cursor.fetchall() if row[1] != "id"]
+    megmarado_oszlopok = [c for c in df_up.columns if c in ervenyes_oszlopok]
+    if not megmarado_oszlopok:
+        return 0
+    df_clean = df_up[megmarado_oszlopok]
+    df_clean.to_sql(tabla_nev, conn, if_exists="append", index=False)
+    conn.commit()
+    return len(df_clean)
+
+
+def szinkronizal_program_adatokat(conn):
+    """Betölti a programba épített CSV adatokat, ha az adott tábla üres."""
+    os.makedirs(DATA_DIR, exist_ok=True)
+    for tabla_nev, csv_path in [
+        ("labor", LABOR_SEED_CSV),
+        ("keszlet", KESZLET_SEED_CSV),
+        ("beszallitas", BESZ_SEED_CSV),
+    ]:
+        db_count = conn.execute(f"SELECT COUNT(*) FROM {tabla_nev}").fetchone()[0]
+        if db_count == 0 and os.path.exists(csv_path):
+            try:
+                df_seed = pd.read_csv(csv_path)
+                df_to_tabla(conn, df_seed, tabla_nev)
+            except Exception:
+                pass
+
+
+def ment_program_csv(conn, tabla_nev, csv_path):
+    """Elmenti a tábla aktuális tartalmát a program data/ mappájába."""
+    os.makedirs(DATA_DIR, exist_ok=True)
+    df = pd.read_sql(f"SELECT * FROM {tabla_nev}", conn)
+    if "id" in df.columns:
+        df = df.drop(columns=["id"])
+    df.to_csv(csv_path, index=False, encoding="utf-8-sig")
+
+
 def init_db():
     conn = sqlite3.connect('malom_data.db', check_same_thread=False)
     cursor = conn.cursor()
@@ -241,6 +290,7 @@ def init_db():
         )
     ''')
     conn.commit()
+    szinkronizal_program_adatokat(conn)
     return conn
 
 
@@ -249,25 +299,14 @@ def tabla_csv_bytes(conn, tabla_nev):
     return df.to_csv(index=False).encode("utf-8-sig")
 
 
-def csv_visszatoltese(conn, uploaded_file, tabla_nev, feluliras=False):
+def csv_visszatoltese(conn, uploaded_file, tabla_nev, feluliras=False, seed_path=None):
     df_up = pd.read_csv(uploaded_file)
-    if "id" in df_up.columns:
-        df_up = df_up.drop(columns=["id"])
-
-    cursor = conn.cursor()
-    cursor.execute(f"PRAGMA table_info({tabla_nev})")
-    ervenyes_oszlopok = [row[1] for row in cursor.fetchall() if row[1] != "id"]
-    megmarado_oszlopok = [c for c in df_up.columns if c in ervenyes_oszlopok]
-
-    if not megmarado_oszlopok:
-        return 0
-
-    df_clean = df_up[megmarado_oszlopok]
     if feluliras:
-        cursor.execute(f"DELETE FROM {tabla_nev}")
-    df_clean.to_sql(tabla_nev, conn, if_exists="append", index=False)
-    conn.commit()
-    return len(df_clean)
+        conn.execute(f"DELETE FROM {tabla_nev}")
+    db_sor = df_to_tabla(conn, df_up, tabla_nev)
+    if seed_path:
+        ment_program_csv(conn, tabla_nev, seed_path)
+    return db_sor
 
 
 conn = init_db()
@@ -292,7 +331,7 @@ modul = st.sidebar.selectbox(
 # --- BIZTONSÁGI MENTÉS & VISSZAÁLLÍTÁS AZ OLDALSÁVBAN ---
 st.sidebar.markdown("---")
 with st.sidebar.expander("💾 Adatmentés / Visszaállítás (CSV)"):
-    st.caption("Mentsd le a gépedre az adatokat, hogy újraindulás után visszatölthesd!")
+    st.caption("Mentsd le a gépedre az adatokat, vagy töltsd vissza a mentett CSV-t.")
     mai_datum_str = datetime.now().strftime("%Y-%m-%d")
 
     st.download_button(
@@ -326,10 +365,17 @@ with st.sidebar.expander("💾 Adatmentés / Visszaállítás (CSV)"):
     )
     vissza_mod = st.checkbox("Meglévő sorok cseréje (különben hozzáfűzi)", value=False, key="restore_overwrite_sb")
     vissza_fajl = st.file_uploader("Mentett CSV kiválasztása", type=["csv"], key="restore_file_sb")
+    seed_map = {"labor": LABOR_SEED_CSV, "keszlet": KESZLET_SEED_CSV, "beszallitas": BESZ_SEED_CSV}
     if vissza_fajl is not None:
         if st.button("📥 CSV visszatöltése", key="restore_btn_sb"):
-            db_sorok = csv_visszatoltese(conn, vissza_fajl, vissza_tabla, feluliras=vissza_mod)
-            st.success(f"{db_sorok} sor sikeresen visszatöltve!")
+            db_sorok = csv_visszatoltese(
+                conn,
+                vissza_fajl,
+                vissza_tabla,
+                feluliras=vissza_mod,
+                seed_path=seed_map[vissza_tabla]
+            )
+            st.success(f"{db_sorok} sor sikeresen visszatöltve és elmentve a program mappájába!")
             st.rerun()
 
 if modul == "Folyamatábra (SCADA)":
@@ -379,7 +425,7 @@ elif modul == "Készletkezelés & Silók":
         alap_termekek = [
             ("Graham liszt", 1250.0, "Prémium", most_str),
             ("Asztali dara", 840.0, "Standard", most_str),
-            ("Rétesliszt (Bff55)", 3100.0, "I. Osztály", most_str),
+            ("Rétesliszt (BL55)", 3100.0, "I. Osztály", most_str),
             ("Étkezési korpa", 950.0, "Takarmány/Élelmi", most_str),
             ("BL-80 kenyérliszt", 5400.0, "I. Osztály", most_str),
             ("Salvatore reale", 0.0, "Különleges", most_str),
@@ -394,6 +440,7 @@ elif modul == "Készletkezelés & Silók":
             alap_termekek
         )
         conn.commit()
+        ment_program_csv(conn, "keszlet", KESZLET_SEED_CSV)
         df_keszlet = pd.read_sql("SELECT * FROM keszlet", conn)
 
     st.dataframe(df_keszlet, use_container_width=True)
@@ -406,6 +453,7 @@ elif modul == "Készletkezelés & Silók":
             if st.button("Kiválasztott készlet sor törlése", key="k_torol_btn"):
                 conn.execute("DELETE FROM keszlet WHERE id = ?", (k_torol_id,))
                 conn.commit()
+                ment_program_csv(conn, "keszlet", KESZLET_SEED_CSV)
                 st.success("Készlet tétel törölve!")
                 st.rerun()
 
@@ -415,7 +463,7 @@ elif modul == "Készletkezelés & Silók":
             TERMEKEK_LISTA + [
                 "Graham liszt",
                 "Asztali dara",
-                "Rétesliszt (Bff55)",
+                "Rétesliszt (BL55)",
                 "Étkezési korpa",
                 "BL-80 kenyérliszt",
                 "Egyedi..."
@@ -441,54 +489,72 @@ elif modul == "Készletkezelés & Silók":
                     (k_termek, k_mennyiseg, k_minoseg, k_mod_datum)
                 )
             conn.commit()
-            st.success("Sikeresen rögzítve / frissítve!")
+            ment_program_csv(conn, "keszlet", KESZLET_SEED_CSV)
+            st.success("Sikeresen rögzítve / frissítve és elmentve a programba!")
             st.rerun()
 
 elif modul == "Labor & Minőségi Bizonyítvány":
     st.title("🧪 Laboratóriumi Eredmények & Minőségi Bizonyítvány")
 
-    st.subheader("Múltbeli laboreredmények keresése")
-    d_tol, d_ig = st.columns(2)
+    st.subheader("🔍 Laboreredmények visszakeresése dátum szerint")
+    d_tol, d_ig, d_minta_szuro = st.columns([1, 1, 1.5])
     with d_tol:
-        datum_tol = st.date_input("Kezdő dátum", value=datetime.today().replace(day=1))
+        datum_tol = st.date_input("Kezdő dátum", value=datetime.today().replace(day=1), key="l_datum_tol")
     with d_ig:
-        datum_ig = st.date_input("Záró dátum", value=datetime.today())
+        datum_ig = st.date_input("Záró dátum", value=datetime.today(), key="l_datum_ig")
+    with d_minta_szuro:
+        kereso_szoveg = st.text_input("Keresés termékre, mintakódra vagy tételre (opcionális)", value="", key="l_kereso_szoveg")
 
-    df_labor = pd.read_sql(
-        "SELECT * FROM labor WHERE datum BETWEEN ? AND ? ORDER BY id DESC",
+    df_labor_szurt = pd.read_sql(
+        "SELECT * FROM labor WHERE datum BETWEEN ? AND ? ORDER BY datum DESC, id DESC",
         conn,
         params=(str(datum_tol), str(datum_ig))
     )
 
-    if not df_labor.empty:
-        st.dataframe(df_labor, use_container_width=True)
+    if kereso_szoveg.strip() and not df_labor_szurt.empty:
+        k_low = kereso_szoveg.strip().lower()
+        maszk = (
+            df_labor_szurt["termek"].fillna("").str.lower().str.contains(k_low)
+            | df_labor_szurt["mintakod"].fillna("").str.lower().str.contains(k_low)
+            | df_labor_szurt["lot"].fillna("").str.lower().str.contains(k_low)
+        )
+        df_labor_szurt = df_labor_szurt[maszk]
+
+    if not df_labor_szurt.empty:
+        st.success(f"Találatok a megadott dátumtartományban ({datum_tol} – {datum_ig}): **{len(df_labor_szurt)} db**")
+        st.dataframe(df_labor_szurt, use_container_width=True)
     else:
-        df_labor_all = pd.read_sql("SELECT * FROM labor ORDER BY id DESC", conn)
+        st.warning(f"Nincs találat {datum_tol} és {datum_ig} között. Alább látható az összes rögzített tétel:")
+        df_labor_all = pd.read_sql("SELECT * FROM labor ORDER BY datum DESC, id DESC", conn)
         if not df_labor_all.empty:
             st.dataframe(df_labor_all, use_container_width=True)
         else:
             st.info("Még nincsenek rögzített laboreredmények.")
 
-    # Közvetlen CSV letöltés / visszatöltés a Labor oldalon is
-    b_col1, b_col2 = st.columns(2)
+    # Közvetlen CSV letöltés / visszatöltés / programba mentés a Labor oldalon
+    b_col1, b_col2, b_col3 = st.columns(3)
     with b_col1:
         st.download_button(
-            "💾 Összes laboradat mentése CSV-be (biztonsági másolat)",
+            "💾 Laboradatok letöltése CSV-be",
             data=tabla_csv_bytes(conn, "labor"),
             file_name=f"malom_labor_{datetime.now().strftime('%Y-%m-%d')}.csv",
             mime="text/csv",
             key="dl_labor_main"
         )
     with b_col2:
+        if st.button("📌 Mentés a programba (data/labor_mentes.csv)", key="save_seed_labor_btn"):
+            ment_program_csv(conn, "labor", LABOR_SEED_CSV)
+            st.success("Elmentve a program `data/labor_mentes.csv` fájljába! (Töltsd fel GitHubra, ha új telepítésnél is ott legyen.)")
+    with b_col3:
         with st.expander("📤 Korábban mentett labor CSV visszatöltése"):
             up_labor = st.file_uploader("Válassz labor CSV fájlt", type=["csv"], key="up_labor_main")
             felulir_labor = st.checkbox("Meglévő tábla felülírása", value=False, key="ov_labor_main")
             if up_labor is not None and st.button("Visszatöltés indítása", key="btn_up_labor_main"):
-                db_l = csv_visszatoltese(conn, up_labor, "labor", feluliras=felulir_labor)
-                st.success(f"{db_l} laborvizsgálat sikeresen visszatöltve!")
+                db_l = csv_visszatoltese(conn, up_labor, "labor", feluliras=felulir_labor, seed_path=LABOR_SEED_CSV)
+                st.success(f"{db_l} laborvizsgálat sikeresen visszatöltve és elmentve a programba!")
                 st.rerun()
 
-    df_osszes_labor_torleshez = pd.read_sql("SELECT * FROM labor ORDER BY id DESC", conn)
+    df_osszes_labor_torleshez = pd.read_sql("SELECT * FROM labor ORDER BY datum DESC, id DESC", conn)
     if not df_osszes_labor_torleshez.empty:
         with st.expander("🗑️ Laboreredmény törlése"):
             l_torol_opciok = [
@@ -500,6 +566,7 @@ elif modul == "Labor & Minőségi Bizonyítvány":
             if st.button("Kiválasztott laborvizsgálat törlése", key="l_torol_btn"):
                 conn.execute("DELETE FROM labor WHERE id = ?", (l_torol_id,))
                 conn.commit()
+                ment_program_csv(conn, "labor", LABOR_SEED_CSV)
                 st.success("Laborvizsgálat törölve!")
                 st.rerun()
 
@@ -552,22 +619,23 @@ elif modul == "Labor & Minőségi Bizonyítvány":
                 l_esesszam, l_zeleny, l_w, l_sutoipari
             ))
             conn.commit()
-            st.success("Laboreredmény sikeresen elmentve!")
+            ment_program_csv(conn, "labor", LABOR_SEED_CSV)
+            st.success("Laboreredmény sikeresen elmentve az adatbázisba és a programba!")
             st.rerun()
 
     st.markdown("---")
     st.subheader("🏅 Laborminősítés & Nyomtatható Nyomtatási Kép")
 
-    df_osszes_labor = pd.read_sql("SELECT * FROM labor ORDER BY id DESC", conn)
+    valaszto_forras = df_labor_szurt if not df_labor_szurt.empty else pd.read_sql("SELECT * FROM labor ORDER BY datum DESC, id DESC", conn)
 
-    if not df_osszes_labor.empty:
+    if not valaszto_forras.empty:
         valaszthato_sorok = [
             f"#{row['id']} | {row['datum']} | {row['termek']} | Minta: {row.get('mintakod') or '-'}"
-            for _, row in df_osszes_labor.iterrows()
+            for _, row in valaszto_forras.iterrows()
         ]
-        kivalasztott_cimke = st.selectbox("Válassz laborvizsgálatot:", valaszthato_sorok)
+        kivalasztott_cimke = st.selectbox("Válassz laborvizsgálatot (a dátumszűrő alapján):", valaszthato_sorok)
         kivalasztott_index = valaszthato_sorok.index(kivalasztott_cimke)
-        sor = df_osszes_labor.iloc[kivalasztott_index]
+        sor = valaszto_forras.iloc[kivalasztott_index]
 
         m_nedv = float(sor["nedvesseg"]) if pd.notna(sor.get("nedvesseg")) else 0.0
         m_siker = float(sor["siker"]) if pd.notna(sor.get("siker")) else 0.0
@@ -672,7 +740,7 @@ elif modul == "Beszállítási Napló":
         b_datum_ig = st.date_input("Beszállítás ig", value=datetime.today(), key="b_i")
 
     df_besz = pd.read_sql(
-        "SELECT * FROM beszallitas WHERE datum BETWEEN ? AND ? ORDER BY id DESC",
+        "SELECT * FROM beszallitas WHERE datum BETWEEN ? AND ? ORDER BY datum DESC, id DESC",
         conn,
         params=(str(b_datum_tol), str(b_datum_ig))
     )
@@ -708,13 +776,13 @@ elif modul == "Beszállítási Napló":
     if not df_besz.empty:
         st.dataframe(df_besz, use_container_width=True)
     else:
-        df_besz_all = pd.read_sql("SELECT * FROM beszallitas ORDER BY id DESC", conn)
+        df_besz_all = pd.read_sql("SELECT * FROM beszallitas ORDER BY datum DESC, id DESC", conn)
         if not df_besz_all.empty:
             st.dataframe(df_besz_all, use_container_width=True)
         else:
             st.info("Nincsenek rögzített beszállítások ebben az időszakban.")
 
-    df_osszes_besz_torleshez = pd.read_sql("SELECT * FROM beszallitas ORDER BY id DESC", conn)
+    df_osszes_besz_torleshez = pd.read_sql("SELECT * FROM beszallitas ORDER BY datum DESC, id DESC", conn)
     if not df_osszes_besz_torleshez.empty:
         with st.expander("🗑️ Beszállítás tétel törlése"):
             b_torol_opciok = [
@@ -726,6 +794,7 @@ elif modul == "Beszállítási Napló":
             if st.button("Kiválasztott beszállítás törlése", key="b_torol_btn"):
                 conn.execute("DELETE FROM beszallitas WHERE id = ?", (b_torol_id,))
                 conn.commit()
+                ment_program_csv(conn, "beszallitas", BESZ_SEED_CSV)
                 st.success("Beszállítás törölve!")
                 st.rerun()
 
@@ -744,7 +813,8 @@ elif modul == "Beszállítási Napló":
                 (str(b_datum), b_partner, b_termek, b_mennyiseg, b_nedv)
             )
             conn.commit()
-            st.success("Beszállítás sikeresen rögzítve az adatbázisba!")
+            ment_program_csv(conn, "beszallitas", BESZ_SEED_CSV)
+            st.success("Beszállítás sikeresen rögzítve az adatbázisba és a programba!")
             st.rerun()
 
     st.markdown("---")
