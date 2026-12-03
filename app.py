@@ -1,8 +1,9 @@
+
 import streamlit as st
 import sqlite3
 import pandas as pd
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 
 st.set_page_config(
     page_title="Tápiógyörgye Király Malom Master PRO",
@@ -34,7 +35,7 @@ st.html("""
 """)
 
 TERMEKEK_LISTA = [
-    "Bff-55 Rétesliszt",
+    "BL-55 Rétesliszt",
     "BL-80 Kenyérliszt",
     "Graham liszt",
     "Asztali dara",
@@ -93,6 +94,7 @@ def megjelenit_minosegi_bizonyitvany(
     minta,
     lot,
     vizsgalat_datum,
+    minoseget_megorzi,
     nedv,
     siker,
     feherje,
@@ -130,11 +132,12 @@ def megjelenit_minosegi_bizonyitvany(
         a2.write(f"**Minta / Partner:** {minta}")
         a3.write(f"**Tétel / LOT:** {lot}")
 
-        d1, d2, d3 = st.columns(3)
+        d1, d2, d3, d4 = st.columns(4)
         d1.write(f"**Vizsgálat dátuma:** {vizsgalat_datum}")
-        d2.write(f"**Kiállítva:** {datetime.now().strftime('%Y-%m-%d %H:%M')}")
+        d2.write(f"**Minőségét megőrzi:** {minoseget_megorzi}")
+        d3.write(f"**Kiállítva:** {datetime.now().strftime('%Y-%m-%d %H:%M')}")
         if sutoipari:
-            d3.write(f"**Sütőipari értékcsoport:** {sutoipari}")
+            d4.write(f"**Sütőipari értékcsoport:** {sutoipari}")
 
         biz_df = pd.DataFrame([
             {"Vizsgált paraméter": "Nedvesség", "Mért érték": f"{nedv:.2f} %", "Elvárás": "max. 15,0 %"},
@@ -146,7 +149,7 @@ def megjelenit_minosegi_bizonyitvany(
         st.table(biz_df)
 
         st.markdown(f"**Minősítés:** **{minosites}** — {indoklas}")
-        st.markdown("**Magyar Szabvány szerint vizsgálva!**")
+        st.markdown(f"**Minőségét megőrzi:** **{minoseget_megorzi}** | **Magyar Szabvány szerint vizsgálva!**")
         st.markdown(
             "<p style='text-align:right; margin-top:24px;'>"
             "_____________________________<br>Laboratórium / Minőségellenőr"
@@ -169,6 +172,7 @@ def init_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             mintakod TEXT,
             datum TEXT,
+            minoseget_megorzi TEXT,
             termek TEXT,
             lot TEXT,
             kiszereles TEXT,
@@ -189,6 +193,7 @@ def init_db():
 
     hianyzo_labor_oszlopok = {
         "mintakod": "TEXT",
+        "minoseget_megorzi": "TEXT",
         "lot": "TEXT",
         "kiszereles": "TEXT",
         "siker": "REAL",
@@ -305,7 +310,7 @@ elif modul == "Készletkezelés & Silók":
         alap_termekek = [
             ("Graham liszt", 1250.0, "Prémium", most_str),
             ("Asztali dara", 840.0, "Standard", most_str),
-            ("Rétesliszt (Bff55)", 3100.0, "I. Osztály", most_str),
+            ("Rétesliszt (BL55)", 3100.0, "I. Osztály", most_str),
             ("Étkezési korpa", 950.0, "Takarmány/Élelmi", most_str),
             ("BL-80 kenyérliszt", 5400.0, "I. Osztály", most_str),
             ("Salvatore reale", 0.0, "Különleges", most_str),
@@ -341,7 +346,7 @@ elif modul == "Készletkezelés & Silók":
             TERMEKEK_LISTA + [
                 "Graham liszt",
                 "Asztali dara",
-                "Rétesliszt (Bff55)",
+                "Rétesliszt (BL55)",
                 "Étkezési korpa",
                 "BL-80 kenyérliszt",
                 "Egyedi..."
@@ -414,15 +419,20 @@ elif modul == "Labor & Minőségi Bizonyítvány":
     st.subheader("Új / Visszamenőleges laborvizsgálat rögzítése és Tanúsítvány kiállítása")
 
     with st.form("labor_form"):
-        f_col1, f_col2, f_col3 = st.columns(3)
+        f_col1, f_col2, f_col3, f_col4 = st.columns(4)
         with f_col1:
             l_datum = st.date_input("Vizsgálat dátuma", value=datetime.today())
             l_mintakod = st.text_input("Mintakód", value=f"M-{datetime.now().strftime('%Y%m%d-%H%M')}")
         with f_col2:
+            l_minoseget_megorzi = st.date_input(
+                "Minőségét megőrzi",
+                value=(datetime.today() + timedelta(days=180)).date()
+            )
             l_termek = st.selectbox("Termék", TERMEKEK_LISTA)
-            l_lot = st.text_input("Tétel / LOT", value="")
         with f_col3:
+            l_lot = st.text_input("Tétel / LOT", value="")
             l_kiszereles = st.text_input("Kiszerelés", value="25 kg")
+        with f_col4:
             l_sutoipari = st.selectbox("Sütőipari értékcsoport", SUTOIPARI_ERTEKCSOPORTOK, index=0)
 
         st.markdown("**Laborminősítés paraméterei (Nedvesség, Sikér, Fehérje, Zeleny index, W érték):**")
@@ -443,13 +453,13 @@ elif modul == "Labor & Minőségi Bizonyítvány":
         if l_submit:
             conn.execute('''
                 INSERT INTO labor (
-                    mintakod, datum, termek, lot, kiszereles,
+                    mintakod, datum, minoseget_megorzi, termek, lot, kiszereles,
                     nedvesseg, siker, sikerterules, hamu, feherje,
                     esesszam, zeleny, w_ertek, sutoipari
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (
-                l_mintakod, str(l_datum), l_termek, l_lot, l_kiszereles,
+                l_mintakod, str(l_datum), str(l_minoseget_megorzi), l_termek, l_lot, l_kiszereles,
                 l_nedv, l_siker, l_sikerterules, l_hamu, l_feherje,
                 l_esesszam, l_zeleny, l_w, l_sutoipari
             ))
@@ -478,12 +488,29 @@ elif modul == "Labor & Minőségi Bizonyítvány":
         m_w = float(sor["w_ertek"]) if pd.notna(sor.get("w_ertek")) else 0.0
         m_termek = sor.get("termek") or "-"
         m_datum = sor.get("datum") or "-"
+        alapertelmezett_megorzi = (
+            sor.get("minoseget_megorzi")
+            if pd.notna(sor.get("minoseget_megorzi")) and sor.get("minoseget_megorzi")
+            else str((datetime.today() + timedelta(days=180)).date())
+        )
+        m_minoseget_megorzi = st.text_input(
+            "Minőségét megőrzi (a kiválasztott tételhez módosítható):",
+            value=str(alapertelmezett_megorzi),
+            key="m_megorzi_input"
+        )
         m_minta = sor.get("mintakod") or "-"
         m_lot = sor.get("lot") or "-"
         m_sutoipari = sor.get("sutoipari") or "A1"
     else:
         m_termek = st.selectbox("Termék:", TERMEKEK_LISTA, key="minosites_ures_termek")
         m_datum = str(st.date_input("Vizsgálat dátuma:", value=datetime.today(), key="minosites_ures_datum"))
+        m_minoseget_megorzi = str(
+            st.date_input(
+                "Minőségét megőrzi:",
+                value=(datetime.today() + timedelta(days=180)).date(),
+                key="minosites_ures_megorzi"
+            )
+        )
         m_sutoipari = st.selectbox("Sütőipari értékcsoport:", SUTOIPARI_ERTEKCSOPORTOK, key="minosites_ures_sutoipari")
         m_nedv, m_siker, m_feherje, m_zeleny, m_w = 14.0, 28.5, 12.2, 45.0, 220.0
         m_minta = "MINTA-01"
@@ -500,6 +527,7 @@ elif modul == "Labor & Minőségi Bizonyítvány":
 
     st.info(
         f"**Minősítés:** {minosites_eredmeny} — {minosites_indoklas} "
+        f"| **Minőségét megőrzi:** {m_minoseget_megorzi} "
         f"| **Magyar Szabvány szerint vizsgálva!**"
     )
 
@@ -509,6 +537,7 @@ elif modul == "Labor & Minőségi Bizonyítvány":
         m_minta,
         m_lot,
         m_datum,
+        m_minoseget_megorzi,
         m_nedv,
         m_siker,
         m_feherje,
@@ -523,18 +552,20 @@ elif modul == "Labor & Minőségi Bizonyítvány":
 
     st.markdown("---")
     st.subheader("🏷️ Nyomtatható Címke a Laborzacskókra")
-    c_col1, c_col2 = st.columns(2)
+    c_col1, c_col2, c_col3 = st.columns(3)
     with c_col1:
         cimke_termek = st.selectbox("Zacskó terméke:", TERMEKEK_LISTA, key="cimke_termek_sel")
         cimke_minta = st.text_input("Minta / Sarzs / Siló azonosító", value=str(m_minta))
     with c_col2:
         cimke_datum = st.text_input("Dátum", value=str(m_datum))
+        cimke_megorzi = st.text_input("Minőségét megőrzi", value=str(m_minoseget_megorzi), key="cimke_megorzi_sel")
+    with c_col3:
         cimke_megj = st.text_input("Megjegyzés", value=f"{minosites_eredmeny} | Magyar Szabvány szerint vizsgálva!")
 
     with st.container(border=True):
         st.html('<div class="cimke-blokk"></div>')
         st.markdown("**TÁPIÓGYÖRGYE KIRÁLY MALOM - LABOR**")
-        st.write(f"Minta: **{cimke_minta}** | Dátum: **{cimke_datum}**")
+        st.write(f"Minta: **{cimke_minta}** | Dátum: **{cimke_datum}** | **Minőségét megőrzi:** **{cimke_megorzi}**")
         st.write(f"Termék: **{cimke_termek}** | Értékcsoport: **{m_sutoipari}**")
         st.write(f"Nedv: {m_nedv:.1f}% | Sikér: {m_siker:.1f}% | Feh: {m_feherje:.1f}% | Zeleny: {m_zeleny:.0f} ml | W: {m_w:.0f}")
         st.caption(cimke_megj)
@@ -631,18 +662,24 @@ elif modul == "Beszállítási Napló":
     st.markdown("---")
     st.subheader("🏅 Laboratóriumi Minősítés & Nyomtatható Bizonyítvány")
 
-    bn_d1, bn_d2, bn_d3, bn_d4 = st.columns(4)
+    bn_d1, bn_d2, bn_d3, bn_d4, bn_d5 = st.columns(5)
     with bn_d1:
         bn_vizsgalat_datum = st.date_input("Vizsgálat dátuma", value=datetime.today(), key="bn_vizsg_datum")
     with bn_d2:
+        bn_megorzi = st.date_input(
+            "Minőségét megőrzi",
+            value=(datetime.today() + timedelta(days=180)).date(),
+            key="bn_megorzi"
+        )
+    with bn_d3:
         bn_gabona = st.selectbox(
             "Gabona / Termék",
             ["Búza (Étkezési)", "Takarmánybúza", "Tönkölybúza", "Rozs"] + TERMEKEK_LISTA,
             key="bn_gabona"
         )
-    with bn_d3:
-        bn_minta = st.text_input("Minta / Partner azonosító", value="BESZÁLLÍTÁS-MINTA", key="bn_minta")
     with bn_d4:
+        bn_minta = st.text_input("Minta / Partner azonosító", value="BESZÁLLÍTÁS-MINTA", key="bn_minta")
+    with bn_d5:
         bn_sutoipari = st.selectbox("Sütőipari értékcsoport", SUTOIPARI_ERTEKCSOPORTOK, key="bn_sutoipari")
 
     bn_c1, bn_c2, bn_c3, bn_c4, bn_c5 = st.columns(5)
@@ -660,6 +697,7 @@ elif modul == "Beszállítási Napló":
     bn_minosites, bn_indoklas = ertekeld_minoseget(bn_nedv, bn_siker, bn_feherje, bn_zeleny, bn_w)
     st.info(
         f"**Minősítés:** {bn_minosites} — {bn_indoklas} "
+        f"| **Minőségét megőrzi:** {bn_megorzi} "
         f"| **Magyar Szabvány szerint vizsgálva!**"
     )
 
@@ -669,6 +707,7 @@ elif modul == "Beszállítási Napló":
         bn_minta,
         "-",
         str(bn_vizsgalat_datum),
+        str(bn_megorzi),
         bn_nedv,
         bn_siker,
         bn_feherje,
