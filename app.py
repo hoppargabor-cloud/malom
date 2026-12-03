@@ -244,6 +244,32 @@ def init_db():
     return conn
 
 
+def tabla_csv_bytes(conn, tabla_nev):
+    df = pd.read_sql(f"SELECT * FROM {tabla_nev}", conn)
+    return df.to_csv(index=False).encode("utf-8-sig")
+
+
+def csv_visszatoltese(conn, uploaded_file, tabla_nev, feluliras=False):
+    df_up = pd.read_csv(uploaded_file)
+    if "id" in df_up.columns:
+        df_up = df_up.drop(columns=["id"])
+
+    cursor = conn.cursor()
+    cursor.execute(f"PRAGMA table_info({tabla_nev})")
+    ervenyes_oszlopok = [row[1] for row in cursor.fetchall() if row[1] != "id"]
+    megmarado_oszlopok = [c for c in df_up.columns if c in ervenyes_oszlopok]
+
+    if not megmarado_oszlopok:
+        return 0
+
+    df_clean = df_up[megmarado_oszlopok]
+    if feluliras:
+        cursor.execute(f"DELETE FROM {tabla_nev}")
+    df_clean.to_sql(tabla_nev, conn, if_exists="append", index=False)
+    conn.commit()
+    return len(df_clean)
+
+
 conn = init_db()
 
 st.sidebar.title("🌾 Tápiógyörgye Király Malom")
@@ -262,6 +288,49 @@ modul = st.sidebar.selectbox(
         "HACCP & Munkamenet"
     ]
 )
+
+# --- BIZTONSÁGI MENTÉS & VISSZAÁLLÍTÁS AZ OLDALSÁVBAN ---
+st.sidebar.markdown("---")
+with st.sidebar.expander("💾 Adatmentés / Visszaállítás (CSV)"):
+    st.caption("Mentsd le a gépedre az adatokat, hogy újraindulás után visszatölthesd!")
+    mai_datum_str = datetime.now().strftime("%Y-%m-%d")
+
+    st.download_button(
+        "⬇️ Labor adatok mentése (.csv)",
+        data=tabla_csv_bytes(conn, "labor"),
+        file_name=f"malom_labor_{mai_datum_str}.csv",
+        mime="text/csv",
+        key="dl_labor_sb"
+    )
+    st.download_button(
+        "⬇️ Készlet adatok mentése (.csv)",
+        data=tabla_csv_bytes(conn, "keszlet"),
+        file_name=f"malom_keszlet_{mai_datum_str}.csv",
+        mime="text/csv",
+        key="dl_keszlet_sb"
+    )
+    st.download_button(
+        "⬇️ Beszállítások mentése (.csv)",
+        data=tabla_csv_bytes(conn, "beszallitas"),
+        file_name=f"malom_beszallitas_{mai_datum_str}.csv",
+        mime="text/csv",
+        key="dl_besz_sb"
+    )
+
+    st.markdown("---")
+    vissza_tabla = st.selectbox(
+        "Visszatöltés célja:",
+        ["labor", "keszlet", "beszallitas"],
+        format_func=lambda x: {"labor": "Labor adatok", "keszlet": "Készlet adatok", "beszallitas": "Beszállítások"}[x],
+        key="restore_target_sb"
+    )
+    vissza_mod = st.checkbox("Meglévő sorok cseréje (különben hozzáfűzi)", value=False, key="restore_overwrite_sb")
+    vissza_fajl = st.file_uploader("Mentett CSV kiválasztása", type=["csv"], key="restore_file_sb")
+    if vissza_fajl is not None:
+        if st.button("📥 CSV visszatöltése", key="restore_btn_sb"):
+            db_sorok = csv_visszatoltese(conn, vissza_fajl, vissza_tabla, feluliras=vissza_mod)
+            st.success(f"{db_sorok} sor sikeresen visszatöltve!")
+            st.rerun()
 
 if modul == "Folyamatábra (SCADA)":
     st.title("🖥️ Malmi Folyamatábra & Üzemi Vezérlés")
@@ -310,7 +379,7 @@ elif modul == "Készletkezelés & Silók":
         alap_termekek = [
             ("Graham liszt", 1250.0, "Prémium", most_str),
             ("Asztali dara", 840.0, "Standard", most_str),
-            ("Rétesliszt (BL55)", 3100.0, "I. Osztály", most_str),
+            ("Rétesliszt (Bff55)", 3100.0, "I. Osztály", most_str),
             ("Étkezési korpa", 950.0, "Takarmány/Élelmi", most_str),
             ("BL-80 kenyérliszt", 5400.0, "I. Osztály", most_str),
             ("Salvatore reale", 0.0, "Különleges", most_str),
@@ -346,7 +415,7 @@ elif modul == "Készletkezelés & Silók":
             TERMEKEK_LISTA + [
                 "Graham liszt",
                 "Asztali dara",
-                "Rétesliszt (BL55)",
+                "Rétesliszt (Bff55)",
                 "Étkezési korpa",
                 "BL-80 kenyérliszt",
                 "Egyedi..."
@@ -399,6 +468,25 @@ elif modul == "Labor & Minőségi Bizonyítvány":
             st.dataframe(df_labor_all, use_container_width=True)
         else:
             st.info("Még nincsenek rögzített laboreredmények.")
+
+    # Közvetlen CSV letöltés / visszatöltés a Labor oldalon is
+    b_col1, b_col2 = st.columns(2)
+    with b_col1:
+        st.download_button(
+            "💾 Összes laboradat mentése CSV-be (biztonsági másolat)",
+            data=tabla_csv_bytes(conn, "labor"),
+            file_name=f"malom_labor_{datetime.now().strftime('%Y-%m-%d')}.csv",
+            mime="text/csv",
+            key="dl_labor_main"
+        )
+    with b_col2:
+        with st.expander("📤 Korábban mentett labor CSV visszatöltése"):
+            up_labor = st.file_uploader("Válassz labor CSV fájlt", type=["csv"], key="up_labor_main")
+            felulir_labor = st.checkbox("Meglévő tábla felülírása", value=False, key="ov_labor_main")
+            if up_labor is not None and st.button("Visszatöltés indítása", key="btn_up_labor_main"):
+                db_l = csv_visszatoltese(conn, up_labor, "labor", feluliras=felulir_labor)
+                st.success(f"{db_l} laborvizsgálat sikeresen visszatöltve!")
+                st.rerun()
 
     df_osszes_labor_torleshez = pd.read_sql("SELECT * FROM labor ORDER BY id DESC", conn)
     if not df_osszes_labor_torleshez.empty:
